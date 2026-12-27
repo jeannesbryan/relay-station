@@ -92,6 +92,7 @@ $cases = [
     'bookmarks.php'           => ['GET' => []],
     'direct.php'              => ['GET' => []],
     'api_ping.php'            => ['GET' => []],
+    'api_lighthouse_attest.php' => ['GET' => []],
     'api_handshake.php'       => ['POST' => []],
     'api_inbox.php'           => ['POST' => []],
     'core/add_planet.php'     => ['POST' => []],

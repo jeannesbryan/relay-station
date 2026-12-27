@@ -34,6 +34,7 @@ $manifest = [
     'bookmarks.php',
     'direct.php',
     'api_ping.php',
+    'api_lighthouse_attest.php',
     'api_inbox.php',
     'api_handshake.php',
     'sw.js',
