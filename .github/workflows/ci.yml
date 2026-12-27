@@ -100,6 +100,9 @@ jobs:
       - name: Store-and-forward outbox checks
         run: php tests/outbox_test.php
 
+      - name: Station helper checks (media GC, tokens, URL allowlist)
+        run: php tests/station_test.php
+
       - name: Smoke test (every entry point loads without a fatal)
         run: php tests/smoke_test.php
 
