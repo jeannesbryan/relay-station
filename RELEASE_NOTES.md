@@ -4,6 +4,7 @@ Single source of truth for the release history. Newest first.
 
 | Version | Codename | Type |
 |---|---|---|
+| [8.2.0](#820--courier) | Courier | Protocol and remaining federation holes |
 | [8.1.1](#811--courier) | Courier | Test blindspot |
 | [8.1.0](#810--courier) | Courier | Store-and-forward, and one source of truth |
 | [8.0.4](#804--aegis) | Aegis | The fleet reports itself |
@@ -13,6 +14,32 @@ Single source of truth for the release history. Newest first.
 | [8.0.0](#800--aegis) | Aegis | Security & architecture overhaul |
 
 ---
+
+## 8.2.0 — COURIER
+
+```
+> APPLYING_PATCH_8.2.0...
+> SCOPE: FEDERATION TOKENS, MEDIA GC, HANDSHAKE OWNERSHIP, AND THE 8.1.1 AUDIT
+> DB_MIGRATION: NONE
+> STATUS: STABLE - replaces 8.1.1
+```
+
+Relay, unrelay and chain-purge now attach a per-follower handshake token, the
+same way the transmitter already did for the Star Chart. Resonance identifies
+the author's post by `origin_id`. Garbage collection understands JSON media
+galleries. Handshake token rotation and new follows require the claimed node
+to confirm it currently holds that token. Scorched Earth and ACK match Direct
+messages by peer URL. Quote and copy actions read remote text from `data-*`
+attributes. The encrypted vault is no longer served on the login page. Escape
+Pod checkpoints WAL before download. Ghost GC also runs from the public page,
+the inbox, and radar sweep. Bunker Mode holds inbound follows for approval.
+
+Inbox rate limit is 30 signals per minute. Media filenames use `random_bytes`.
+Vault PBKDF2 is 600,000 iterations, with a fallback so vaults written at
+100,000 still open. Terminal CSS/JS were refreshed from the terminal project.
+
+Nothing to migrate. Replace the application files, keep `data/` and `media/`,
+and reload. `sw.js` cache name moves to `relay-bunker-v8.2.0`.
 
 ## 8.1.1 — COURIER
 

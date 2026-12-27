@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/station.php';
 require_once __DIR__ . '/outbox.php';
-require_once 'ssl_shield.php';
+require_once __DIR__ . '/ssl_shield.php';
 // RELAY STATION: DEEP SPACE RADAR SWEEP
 // Pings every node in the Star Chart. Nodes that fail repeatedly are purged.
 
@@ -14,7 +15,8 @@ relay_require_auth(false);
 relay_require_post_and_csrf(false);
 
 // 🚀 [ INJECT CORE MEMORY ENGINE (WAL MODE) ]
-require_once 'db_connect.php';
+require_once __DIR__ . '/db_connect.php';
+relay_gc_run($db);
 
 // ==========================================================
 // ⏳ [ V8.0.3 ] THE GRACE PERIOD
@@ -71,7 +73,7 @@ try {
 
     // Fire the radar
     $running = null;
-    do { curl_multi_exec($mh, $running); } while ($running);
+    relay_curl_multi_wait($mh, $running);
 
     $active_nodes = 0;
     $silent_nodes = 0;

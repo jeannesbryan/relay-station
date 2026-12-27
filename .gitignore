@@ -21,6 +21,7 @@
 # runtime contents stay ignored; only the rules travel.
 # ---------------------------------------------------------------
 !/data/.htaccess
+!/media/.htaccess
 
 # ---------------------------------------------------------------
 # The installer kit ships in the release, but the archive it unpacks

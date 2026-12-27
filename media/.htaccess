@@ -1,0 +1,17 @@
+# Relay Station: media bunker
+# Uploaded files are served as static media. PHP must never execute here,
+# and directory listings stay off.
+
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    <FilesMatch "\.(php|phtml|phar|php\d)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+<IfModule !mod_authz_core.c>
+    <FilesMatch "\.(php|phtml|phar|php\d)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+</IfModule>

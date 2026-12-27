@@ -1,5 +1,6 @@
 <?php
 require_once 'core/security.php';
+require_once 'core/station.php';
 require_once 'core/ssl_shield.php';
 require_once 'core/render.php';
 // ==========================================
@@ -18,16 +19,18 @@ if (isset($_POST['escape_pod'])) {
     // with a CSRF token and an explicit auth check.
     relay_require_auth(false);
     relay_require_post_and_csrf(false);
-    $db_file = 'data/relay_core.sqlite';
-    if (file_exists($db_file)) {
+    $db_file = getenv('RELAY_DB_FILE') ?: 'data/relay_core.sqlite';
+    $backup = relay_sqlite_backup_copy($db_file);
+    if ($backup && file_exists($backup)) {
         header('Content-Description: File Transfer');
         header('Content-Type: application/octet-stream');
         header('Content-Disposition: attachment; filename="EscapePod_'.date('Ymd_His').'_relay_core.sqlite"');
         header('Expires: 0');
         header('Cache-Control: must-revalidate');
         header('Pragma: public');
-        header('Content-Length: ' . filesize($db_file));
-        readfile($db_file);
+        header('Content-Length: ' . filesize($backup));
+        readfile($backup);
+        @unlink($backup);
         exit;
     } else {
         die("[ CRITICAL ERROR ] Escape Pod Failed: Core memory not found.");
@@ -145,7 +148,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_login'])) {
         exit;
     }
     
-    if (password_verify($_POST['passcode'], $captain_hash)) {
+    $passcode = $_POST['passcode'] ?? '';
+    if (!is_string($passcode) || $passcode === '') {
+        echo json_encode(['status' => 'error', 'message' => 'ACCESS DENIED.']);
+        exit;
+    }
+
+    if (password_verify($passcode, $captain_hash)) {
         if ($ip_status) {
             $db->prepare("DELETE FROM login_attempts WHERE ip_address = :ip")->execute([':ip' => $user_ip]);
         }
@@ -195,10 +204,6 @@ if (isset($_POST['logout'])) {
 // 🛡️ [ RENDER LOGIN SHIELD IF UNAUTHENTICATED ]
 // ==========================================
 if (!isset($_SESSION['relay_auth']) || $_SESSION['relay_auth'] !== true) {
-    $stmt_key = $db->query("SELECT config_value FROM system_config WHERE config_key = 'encrypted_privkey' ORDER BY rowid DESC LIMIT 1");
-    $pre_enc_priv = $stmt_key ? $stmt_key->fetchColumn() : '';
-    $stmt_pub = $db->query("SELECT config_value FROM system_config WHERE config_key = 'public_key' ORDER BY rowid DESC LIMIT 1");
-    $pre_pub_key = $stmt_pub ? $stmt_pub->fetchColumn() : '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -236,9 +241,6 @@ if (!isset($_SESSION['relay_auth']) || $_SESSION['relay_auth'] !== true) {
 
     <script src="assets/terminal.js"></script>
     <script>
-        const serverEncPriv = "<?php echo addslashes($pre_enc_priv); ?>";
-        const serverPubKey = "<?php echo addslashes($pre_pub_key); ?>";
-
         document.getElementById('login-form').addEventListener('submit', async function(e) {
             e.preventDefault();
             const btn = document.getElementById('login-btn');
@@ -248,40 +250,7 @@ if (!isset($_SESSION['relay_auth']) || $_SESSION['relay_auth'] !== true) {
             if (!pass) return;
             
             btn.disabled = true;
-            btn.innerText = '[ DECRYPTING_GATE... ]';
             if(alertBox) alertBox.style.display = 'none';
-
-            if (serverEncPriv) {
-                try {
-                    const parts = serverEncPriv.split(':');
-                    const salt = Uint8Array.from(atob(parts[0]), c => c.charCodeAt(0));
-                    const iv = Uint8Array.from(atob(parts[1]), c => c.charCodeAt(0));
-                    const cipher = Uint8Array.from(atob(parts[2]), c => c.charCodeAt(0));
-
-                    const enc = new TextEncoder();
-                    const keyMaterial = await window.crypto.subtle.importKey(
-                        "raw", enc.encode(pass), {name: "PBKDF2"}, false, ["deriveKey"]
-                    );
-                    
-                    const key = await window.crypto.subtle.deriveKey(
-                        {name: "PBKDF2", salt: salt, iterations: 100000, hash: "SHA-256"},
-                        keyMaterial, {name: "AES-GCM", length: 256}, false, ["decrypt"]
-                    );
-
-                    const decrypted = await window.crypto.subtle.decrypt({name: "AES-GCM", iv: iv}, key, cipher);
-                    const privPem = new TextDecoder().decode(decrypted);
-
-                    localStorage.setItem('relay_privkey', privPem);
-                    localStorage.setItem('relay_pubkey', serverPubKey);
-
-                } catch (err) {
-                    btn.disabled = false;
-                    btn.innerText = '[ OVERRIDE_SYSTEM ]';
-                    alertBox.style.display = 'block';
-                    alertBox.innerText = "ACCESS DENIED: INCORRECT PASSCODE";
-                    return;
-                }
-            }
 
             btn.innerText = '[ AUTHENTICATING... ]';
             const formData = new FormData();
@@ -334,11 +303,8 @@ if (isset($_POST['action'])) {
 try {
 
     // 🌐 [ THE LOCAL COORDINATES GENERATOR ]
-    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || $_SERVER['SERVER_PORT'] == 443) ? "https://" : "http://";
-    $host = $_SERVER['HTTP_HOST'];
-    $base_path = dirname($_SERVER['SCRIPT_NAME']);
-    if ($base_path === '\\' || $base_path === '/') $base_path = '';
-    $current_local_url = rtrim($protocol . $host . $base_path, '/');
+    $detected_local_url = relay_request_planet_url();
+    $current_local_url = relay_local_planet_url($db);
 
     // 📌 [ V7.2 ] ACTION PROCESSOR: TOGGLE BOOKMARK
     if (isset($_POST['action']) && $_POST['action'] === 'toggle_bookmark') {
@@ -373,7 +339,7 @@ try {
             
             $stmt_name = $db->query("SELECT config_value FROM system_config WHERE config_key = 'station_name' ORDER BY rowid DESC LIMIT 1");
             $my_name = $stmt_name->fetchColumn() ?: 'RELAY_STATION';
-            $my_alias = $my_name . '@' . $host;
+            $my_alias = $my_name . '@' . (parse_url($current_local_url, PHP_URL_HOST) ?: 'localhost');
             
             // Simpan ke lokal dengan is_remote = 0, is_relay = 1
             $stmt_ins = $db->prepare("INSERT INTO transmissions (content, visibility, is_remote, is_relay, origin_id, author_alias, media_url, timestamp) VALUES (?, 'public', 0, 1, ?, ?, ?, CURRENT_TIMESTAMP)");
@@ -381,31 +347,17 @@ try {
             $new_relay_id = $db->lastInsertId();
 
             // Tembakkan ke seluruh Follower secara diam-diam
-            $followers = $db->query("SELECT planet_url FROM followers")->fetchAll(PDO::FETCH_COLUMN);
-            if (count($followers) > 0) {
-                $payload = json_encode([
-                    'action' => 'broadcast',
-                    'visibility' => 'public',
-                    'content' => $relay_content,
-                    'author_alias' => $my_alias,
-                    'media_url' => $media,
-                    'is_relay' => 1,
-                    'origin_id' => $origin_id,
-                    'sender_planet' => $current_local_url
-                ]);
-                
-                foreach ($followers as $follower_url) {
-                    $ch = relay_node_curl(rtrim($follower_url, '/') . '/api_inbox.php');
-                    if (!$ch) { continue; }
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch, CURLOPT_POST, true);
-                    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Content-Length: ' . strlen($payload)]);
-                    curl_setopt($ch, CURLOPT_TIMEOUT, 2);
-                    @curl_exec($ch);
-                    @curl_close($ch);
-                }
-            }
+            relay_fanout_followers($db, [
+                'action' => 'broadcast',
+                'visibility' => 'public',
+                'content' => $relay_content,
+                'author_alias' => $my_alias,
+                'media_url' => $media,
+                'is_relay' => 1,
+                'origin_id' => $origin_id,
+                'from_planet' => $current_local_url,
+                'sender_planet' => $current_local_url
+            ]);
             echo json_encode(['status' => 'success', 'relay_id' => $new_relay_id]);
             exit;
         }
@@ -424,26 +376,13 @@ try {
         if ($origin_id) {
             $db->prepare("DELETE FROM transmissions WHERE id = ? AND is_remote = 0 AND is_relay = 1")->execute([$id]);
             
-            $followers = $db->query("SELECT planet_url FROM followers")->fetchAll(PDO::FETCH_COLUMN);
-            if (count($followers) > 0) {
-                $payload = json_encode([
-                    'action' => 'global_purge',
-                    'origin_id' => $origin_id,
-                    'sender_planet' => $current_local_url
-                ]);
-                
-                foreach ($followers as $follower_url) {
-                    $ch = relay_node_curl(rtrim($follower_url, '/') . '/api_inbox.php');
-                    if (!$ch) { continue; }
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch, CURLOPT_POST, true);
-                    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Content-Length: ' . strlen($payload)]);
-                    curl_setopt($ch, CURLOPT_TIMEOUT, 2);
-                    @curl_exec($ch);
-                    @curl_close($ch);
-                }
-            }
+            relay_fanout_followers($db, [
+                'action' => 'global_purge',
+                'visibility' => 'global_purge',
+                'origin_id' => $origin_id,
+                'from_planet' => $current_local_url,
+                'sender_planet' => $current_local_url
+            ]);
             echo "UNRELAYED";
         } else {
             echo "ERROR";
@@ -616,51 +555,18 @@ try {
         $db->prepare("DELETE FROM transmissions WHERE id = ? AND is_remote = 0")->execute([$id]);
         
         if ($row && !empty($row['origin_id'])) {
-            $followers = $db->query("SELECT planet_url FROM followers")->fetchAll(PDO::FETCH_COLUMN);
-            if (count($followers) > 0) {
-                $payload = json_encode([
-                    'action' => 'global_purge',
-                    'origin_id' => $row['origin_id'],
-                    'sender_planet' => $current_local_url
-                ]);
-                foreach ($followers as $follower_url) {
-                    $ch = relay_node_curl(rtrim($follower_url, '/') . '/api_inbox.php');
-                    if (!$ch) { continue; }
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch, CURLOPT_POST, true);
-                    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Content-Length: ' . strlen($payload)]);
-                    curl_setopt($ch, CURLOPT_TIMEOUT, 2);
-                    @curl_exec($ch);
-                    @curl_close($ch);
-                }
-            }
+            relay_fanout_followers($db, [
+                'action' => 'global_purge',
+                'visibility' => 'global_purge',
+                'origin_id' => $row['origin_id'],
+                'from_planet' => $current_local_url,
+                'sender_planet' => $current_local_url
+            ]);
         }
         exit;
     }
     
-    $stmt_ghost = $db->query("SELECT media_url FROM transmissions WHERE expiry_date IS NOT NULL AND expiry_date <= CURRENT_TIMESTAMP AND media_url IS NOT NULL");
-    $expired_ghosts = $stmt_ghost->fetchAll(PDO::FETCH_COLUMN);
-    foreach ($expired_ghosts as $ghost_img) {
-        $img_path = 'media/' . basename($ghost_img);
-        if (file_exists($img_path)) { @unlink($img_path); }
-    }
-    $db->exec("DELETE FROM transmissions WHERE expiry_date IS NOT NULL AND expiry_date <= CURRENT_TIMESTAMP");
-    
-    $media_files = glob('media/*');
-    if ($media_files) {
-        $active_media = $db->query("SELECT media_url FROM transmissions WHERE media_url IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN);
-        $active_filenames = array_map('basename', $active_media);
-        $protected_files = ['.htaccess', 'index.php', 'index.html', 'robots.txt']; 
-        
-        $physical_files = [];
-        foreach ($media_files as $file) { if (is_file($file)) { $physical_files[] = basename($file); } }
-        $orphans = array_diff($physical_files, $active_filenames);
-        foreach ($orphans as $orphan) { 
-            if (!in_array($orphan, $protected_files)) { @unlink('media/' . $orphan); }
-        }
-    }
-    $db->exec("DELETE FROM transmissions WHERE visibility = 'public' AND is_remote = 1 AND timestamp <= datetime('now', '-30 days')");
+    relay_gc_run($db);
 
     // ==========================================
     // 🔄 [ AJAX ENDPOINT: CURSOR-BASED PAGINATION ]
@@ -724,7 +630,7 @@ try {
                     <div class='t-bubble-meta t-border-bottom pb-2 mb-2 d-flex justify-content-between flex-wrap gap-2'>
                         <span>[ {$msg['timestamp']} UTC ] $src_label <strong class='text-success'>$author_disp</strong> $ghost</span>
                         <div class='d-flex gap-2'>
-                            <button type='button' onclick=\"quoteTimeline(this, '{$author_disp}')\" class='t-btn t-btn-sm' style='padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-green-dim); color: var(--t-green-dim);'>[ 💬 QUOTE ]</button>
+                            <button type='button' data-quote-author='{$author_disp}' onclick=\"quoteTimeline(this)\" class='t-btn t-btn-sm' style='padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-green-dim); color: var(--t-green-dim);'>[ 💬 QUOTE ]</button>
                             $purge_btn
                         </div>
                     </div>
@@ -783,9 +689,10 @@ try {
     $stored_local_url = $stmt_local ? $stmt_local->fetchColumn() : '';
     
     $trigger_nomadic_resync = false;
-    if (!empty($stored_local_url) && $stored_local_url !== $current_local_url) {
+    if (!empty($stored_local_url) && $stored_local_url !== $detected_local_url) {
         $trigger_nomadic_resync = true;
         $old_planet_url = $stored_local_url;
+        $current_local_url = $detected_local_url;
     }
 
 } catch (PDOException $e) {
@@ -899,6 +806,17 @@ try {
     </script>
     <?php endif; ?>
 
+    <div id="vault-modal" class="t-splash" style="display:none; z-index: 2000; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: center; align-items: center;">
+        <div class="t-card warning" style="width: 90%; max-width: 400px; border-color: var(--t-yellow);">
+            <div class="t-card-header text-warning font-bold">> IDENTITY VAULT DETECTED</div>
+            <div class="p-3 text-center">
+                <p class="fs-small text-muted mb-3">> Your local identity is missing or out of sync. Enter your Master Passcode to decrypt and restore your identity from the server.</p>
+                <input type="password" id="vault-passcode" class="t-input text-center font-bold mb-3" placeholder="MASTER PASSCODE">
+                <button type="button" onclick="triggerVaultUnlock()" class="t-btn warning w-100 font-bold t-glow">[ RESTORE IDENTITY ]</button>
+            </div>
+        </div>
+    </div>
+
     <div id="vault-setup-modal" class="t-splash" style="display:none; z-index: 2000; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: center; align-items: center;">
         <div class="t-card success" style="width: 90%; max-width: 400px; border-color: var(--t-green);">
             <div class="t-card-header text-success font-bold">> 🔐 IDENTITY VAULT SETUP</div>
@@ -955,7 +873,7 @@ try {
                         <input type="hidden" name="visibility" value="public">
                         <input type="hidden" name="media_base64" id="media-base64">
                         <input type="hidden" name="audio_base64" id="audio-base64">
-                        <input type="hidden" name="origin_id" value="<?php echo hash('sha256', uniqid(mt_rand(), true)); ?>">
+                        <input type="hidden" name="origin_id" value="<?php echo htmlspecialchars(relay_new_origin_id(), ENT_QUOTES, 'UTF-8'); ?>">
                         
                         <textarea name="content" rows="3" class="t-textarea" placeholder="> What's happening in your sector?"></textarea>
 
@@ -1019,7 +937,7 @@ try {
                                         <?php if(!empty($msg['expiry_date'])) echo '<span class="t-badge danger t-flicker ml-2">[ 👻 GHOSTED ]</span>'; ?>
                                     </span>
                                     <div class="d-flex gap-2">
-                                        <button type="button" onclick="quoteTimeline(this, '<?php echo $author_disp; ?>')" class="t-btn t-btn-sm" style="padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-green-dim); color: var(--t-green-dim);">[ 💬 QUOTE ]</button>
+                                        <button type="button" data-quote-author="<?php echo $author_disp; ?>" onclick="quoteTimeline(this)" class="t-btn t-btn-sm" style="padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-green-dim); color: var(--t-green-dim);">[ 💬 QUOTE ]</button>
                                         <?php echo $purge_btn; ?>
                                     </div>
                                 </div>
@@ -1097,7 +1015,7 @@ try {
                                     <div class="fs-small text-danger t-blink mb-2">> 📡 TACTICAL SONAR DETECTED: <br><strong style="word-break: break-all;"><?php echo htmlspecialchars($alert['from_planet']); ?></strong></div>
                                     <div class="d-flex flex-column gap-2 text-center">
                                         <div id="sonar-display-<?php echo $alert['id']; ?>" class="text-warning font-bold mb-1" style="letter-spacing: 5px; min-height: 18px; font-size: 14px;"></div>
-                                        <button onclick="decodeSonar('<?php echo htmlspecialchars($alert['payload'] ?? 'PING'); ?>', <?php echo $alert['id']; ?>)" id="btn-sonar-<?php echo $alert['id']; ?>" class="t-btn danger w-100" style="padding:4px; font-size:11px;">[ 📻 DECODE SIGNAL ]</button>
+                                        <button type="button" data-sonar-payload="<?php echo htmlspecialchars($alert['payload'] ?? 'PING', ENT_QUOTES, 'UTF-8'); ?>" data-sonar-id="<?php echo (int) $alert['id']; ?>" onclick="decodeSonar(this.getAttribute('data-sonar-payload'), this.getAttribute('data-sonar-id'))" id="btn-sonar-<?php echo $alert['id']; ?>" class="t-btn danger w-100" style="padding:4px; font-size:11px;">[ 📻 DECODE SIGNAL ]</button>
                                     </div>
                                 <?php endif; ?>
                             </div>
@@ -1121,6 +1039,9 @@ try {
                     <?php endif; ?>
                     <?php if(isset($_GET['status']) && $_GET['status'] == 'node_locked'): ?>
                         <div class="t-alert p-2 mb-2 fs-small" style="border-color: var(--t-green);">[✓] NODE LOCKED.</div>
+                    <?php endif; ?>
+                    <?php if(isset($_GET['status']) && $_GET['status'] == 'handshake_partial'): ?>
+                        <div class="t-alert warning p-2 mb-2 fs-small">[!] FOLLOW SAVED, BUT THE HANDSHAKE WAS NOT CONFIRMED. RETRY THE LOCK.</div>
                     <?php endif; ?>
                     <?php if(isset($_GET['status']) && $_GET['status'] == 'node_removed'): ?>
                         <div class="t-alert warning p-2 mb-2 fs-small">[!] NODE DISCONNECTED.</div>
@@ -1363,17 +1284,52 @@ try {
         // ==========================================
         // 🔐 [ V5.6 THE ENCRYPTED KEY VAULT (ENGINE & DECRYPTOR) ]
         // ==========================================
-        async function encryptVault(privPem, passcode) {
+        const VAULT_KDF_ITERS = 600000;
+        const VAULT_KDF_ITERS_LEGACY = 100000;
+        async function deriveVaultKey(passcode, salt, iterations, usage) {
             const enc = new TextEncoder();
             const keyMaterial = await window.crypto.subtle.importKey("raw", enc.encode(passcode), {name: "PBKDF2"}, false, ["deriveKey"]);
+            return window.crypto.subtle.deriveKey({name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-256"}, keyMaterial, {name: "AES-GCM", length: 256}, false, [usage]);
+        }
+        async function decryptVaultPayload(vaultData, passcode) {
+            const parts = vaultData.split(':');
+            const salt = Uint8Array.from(atob(parts[0]), c => c.charCodeAt(0));
+            const iv = Uint8Array.from(atob(parts[1]), c => c.charCodeAt(0));
+            const cipher = Uint8Array.from(atob(parts[2]), c => c.charCodeAt(0));
+            try {
+                const key = await deriveVaultKey(passcode, salt, VAULT_KDF_ITERS, "decrypt");
+                return new TextDecoder().decode(await window.crypto.subtle.decrypt({name: "AES-GCM", iv: iv}, key, cipher));
+            } catch (e) {
+                const key = await deriveVaultKey(passcode, salt, VAULT_KDF_ITERS_LEGACY, "decrypt");
+                return new TextDecoder().decode(await window.crypto.subtle.decrypt({name: "AES-GCM", iv: iv}, key, cipher));
+            }
+        }
+        async function encryptVault(privPem, passcode) {
             const salt = window.crypto.getRandomValues(new Uint8Array(16));
-            const key = await window.crypto.subtle.deriveKey({name: "PBKDF2", salt: salt, iterations: 100000, hash: "SHA-256"}, keyMaterial, {name: "AES-GCM", length: 256}, false, ["encrypt"]);
+            const key = await deriveVaultKey(passcode, salt, VAULT_KDF_ITERS, "encrypt");
             const iv = window.crypto.getRandomValues(new Uint8Array(12));
             const cipher = await window.crypto.subtle.encrypt({name: "AES-GCM", iv: iv}, key, new TextEncoder().encode(privPem));
             const saltB64 = window.btoa(String.fromCharCode.apply(null, new Uint8Array(salt)));
             const ivB64 = window.btoa(String.fromCharCode.apply(null, new Uint8Array(iv)));
             const cipherB64 = window.btoa(String.fromCharCode.apply(null, new Uint8Array(cipher)));
             return `${saltB64}:${ivB64}:${cipherB64}`;
+        }
+
+        async function triggerVaultUnlock() {
+            const passcode = document.getElementById('vault-passcode').value;
+            if (!passcode) return;
+            const vaultData = "<?php echo addslashes($encrypted_privkey ?? ''); ?>";
+            const pubKey = "<?php echo addslashes($server_pubkey ?? ''); ?>";
+            if (!vaultData) return;
+            try {
+                const privPem = await decryptVaultPayload(vaultData, passcode);
+                localStorage.setItem('relay_privkey', privPem);
+                localStorage.setItem('relay_pubkey', pubKey);
+                document.getElementById('vault-modal').style.display = 'none';
+                Terminal.toast('[✓] IDENTITY RESTORED SUCCESSFULLY', 'success');
+            } catch (e) {
+                Terminal.toast('[!] INVALID PASSCODE OR CORRUPTED VAULT', 'danger');
+            }
         }
 
         async function triggerVaultSetup() {
@@ -1418,9 +1374,9 @@ try {
                 const formData = new FormData();
                 formData.append('action', 'save_keys'); formData.append('public_key', pubPem);
                 await fetch('console.php', { method: 'POST', body: formData });
-                Terminal.splash.hide();
+                Terminal.splash.close(0);
             } catch (err) {
-                Terminal.splash.hide();
+                Terminal.splash.close(0);
                 Terminal.toast('[!] KEY GENERATION FAILED', 'danger');
             }
         }
@@ -1435,7 +1391,7 @@ try {
             const localPub = localStorage.getItem('relay_pubkey');
             
             if (!localPriv || !localPub) {
-                if (serverEncPriv) return; 
+                if (serverEncPriv) { document.getElementById('vault-modal').style.display = 'flex'; return; }
                 else if (serverPubKey) { document.getElementById('split-brain-modal').style.display = 'flex'; return; } 
                 else { await forgeQuantumKeys(); document.getElementById('vault-setup-modal').style.display = 'flex'; return; }
             }
@@ -1443,8 +1399,7 @@ try {
             if (localPriv && localPub) {
                 if (serverPubKey && localPub !== serverPubKey) {
                     if (serverEncPriv) {
-                        Terminal.toast('[!] IDENTITY OUT OF SYNC. RELOGIN REQUIRED.', 'danger');
-                        setTimeout(() => { window.relayLogout(); }, 2000);
+                        document.getElementById('vault-modal').style.display = 'flex';
                         return;
                     } else {
                         document.getElementById('split-brain-modal').style.display = 'flex'; return;
@@ -1475,7 +1430,8 @@ try {
         // ==========================================
         // 💬 [ TACTICAL QUOTE & GLOBAL PURGE ]
         // ==========================================
-        function quoteTimeline(btn, author) {
+        function quoteTimeline(btn) {
+            const author = btn.getAttribute('data-quote-author') || '';
             const container = btn.closest('.transmission-card');
             const msgElement = container.querySelector('.timeline-msg');
             const hasMedia = container.querySelector('.media-matrix') || container.querySelector('.audio-play-btn') || container.querySelector('.matrix-img') ? true : false;

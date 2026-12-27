@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/security.php';
-require_once 'ssl_shield.php';
+require_once __DIR__ . '/ssl_shield.php';
 // RELAY STATION: DISCONNECT PROTOCOL
 // Manually remove a planet's coordinates from the radar (Unfollow)
 
@@ -17,7 +17,7 @@ if (isset($_POST['id'])) {
     $id = (int) $_POST['id'];
     
     // 🚀 [ INJECT CORE MEMORY ENGINE (WAL MODE) ]
-    require_once 'db_connect.php';
+    require_once __DIR__ . '/db_connect.php';
     
     try {
         $stmt = $db->prepare("DELETE FROM following WHERE id = :id");

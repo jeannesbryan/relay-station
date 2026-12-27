@@ -1,5 +1,6 @@
 <?php
 require_once 'core/security.php';
+require_once 'core/station.php';
 require_once 'core/ssl_shield.php';
 require_once 'core/render.php';
 // ==========================================
@@ -26,14 +27,11 @@ if (file_exists('version.json')) {
     if (isset($v_data['version'])) { $station_version = $v_data['version']; }
 }
 
-$protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || $_SERVER['SERVER_PORT'] == 443) ? "https://" : "http://";
-$host = $_SERVER['HTTP_HOST'];
-$base_path = dirname($_SERVER['SCRIPT_NAME']);
-if ($base_path === '\\' || $base_path === '/') $base_path = '';
-$current_local_url = rtrim($protocol . $host . $base_path, '/');
+$current_local_url = relay_local_planet_url($db);
 
 // 📌 [ V7.2 ] ACTION PROCESSOR: TOGGLE BOOKMARK (AJAX)
 if (isset($_POST['action']) && $_POST['action'] === 'toggle_bookmark') {
+    relay_require_post_and_csrf(false);
     $tid = (int)$_POST['id'];
     $stmt_check = $db->prepare("SELECT id FROM bookmarks WHERE transmission_id = ?");
     $stmt_check->execute([$tid]);
@@ -185,7 +183,7 @@ try {
                                         <?php if(!empty($msg['expiry_date'])) echo '<span class="t-badge danger t-flicker ml-2">[ 👻 GHOSTED ]</span>'; ?>
                                     </span>
                                     <div class="d-flex gap-2">
-                                        <button type="button" onclick="copyToClipboard(this, '<?php echo htmlspecialchars($msg['content'], ENT_QUOTES); ?>', '<?php echo $author_disp; ?>')" class="t-btn t-btn-sm" style="padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-yellow-dim); color: var(--t-yellow-dim);">[ 📋 COPY ]</button>
+                                        <button type="button" data-copy-author="<?php echo $author_disp; ?>" onclick="copyToClipboard(this)" class="t-btn t-btn-sm" style="padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-yellow-dim); color: var(--t-yellow-dim);">[ 📋 COPY ]</button>
                                     </div>
                                 </div>
                                 <p class="m-0 timeline-msg" style="font-size: 14px;">
@@ -286,7 +284,10 @@ try {
             } catch(e) { card.style.opacity = '1'; }
         }
 
-        function copyToClipboard(btn, text, author) {
+        function copyToClipboard(btn) {
+            const card = btn.closest('.transmission-card');
+            const text = card ? (card.querySelector('.timeline-msg') || {}).innerText || '' : '';
+            const author = btn.getAttribute('data-copy-author') || '';
             const formatted = `> [ TRANSMISI DARI: ${author} ]\n> ${text}`;
             navigator.clipboard.writeText(formatted).then(() => {
                 const originalText = btn.innerText;

@@ -20,6 +20,7 @@
 // Run: php tests/render_test.php
 
 require_once dirname(__DIR__) . '/core/render.php';
+require_once dirname(__DIR__) . '/core/station.php';
 
 $pass = 0; $fail = 0;
 
@@ -234,7 +235,9 @@ check('a json object does not reach array_slice',
 
 $quote = relay_media_matrix('https://mine.example/media/a"onload="alert(1).png');
 check('a quoted url cannot escape the src attribute',
-    strpos($quote, '&quot;') !== false && strpos($quote, 'onload="alert(1)"') === false, $quote);
+    $quote === '' || (strpos($quote, '&quot;') !== false && strpos($quote, 'onload="alert(1)"') === false), $quote);
+check('a javascript media url is not rendered',
+    relay_media_matrix('javascript:alert(1)') === '');
 
 check('alt text is escaped',
     strpos(relay_media_matrix('https://mine.example/media/a.png', 'a"b'), 'alt="a&quot;b"') !== false);

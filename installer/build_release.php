@@ -40,10 +40,12 @@ $manifest = [
     'manifest.json',
     'version.json',
     '.htaccess',
+    'media/.htaccess',
     // shared core
     'core/security.php',
     'core/ssl_shield.php',
     'core/db_connect.php',
+    'core/station.php',
     'core/render.php',
     'core/outbox.php',
     'core/transmitter.php',

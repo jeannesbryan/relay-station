@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/station.php';
 require_once __DIR__ . '/outbox.php';
-require_once 'ssl_shield.php';
+require_once __DIR__ . '/ssl_shield.php';
 // ==========================================================
 // 🚀 RELAY STATION: TRANSMITTER ENGINE (V8.1)
 // Handles Public, Direct, Ghost Protocol, Media, Sonar Pulse, ACKs, 
@@ -47,16 +48,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // 3. Identify Local Commander Coordinates
-    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || $_SERVER['SERVER_PORT'] == 443) ? "https://" : "http://";
-    $host = $_SERVER['HTTP_HOST'];
-    
-    $script_path = dirname($_SERVER['SCRIPT_NAME']); 
-    $base_path = dirname($script_path); 
-    if ($base_path === '\\' || $base_path === '/') {
-        $base_path = '';
-    }
-
-    $my_planet_url = rtrim($protocol . $host . $base_path, '/');
+    require_once __DIR__ . '/db_connect.php';
+    $my_planet_url = relay_local_planet_url($db);
     $author_alias = 'LOCAL_COMMAND'; 
     
     if ($content === '' && $visibility !== 'scorched_earth') {
@@ -111,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     continue;
                 }
 
-                $filename = uniqid('sig_') . '.' . $decoded['ext'];
+                $filename = relay_new_media_filename('sig_', $decoded['ext']);
                 $filepath = $upload_dir . $filename;
 
                 if (file_put_contents($filepath, $decoded['data'])) {
@@ -125,7 +118,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $decoded_audio = relay_decode_media_data_url($_POST['audio_base64'], RELAY_MAX_AUDIO_BYTES);
 
             if ($decoded_audio !== null) {
-                $filename = uniqid('ptt_') . '.' . $decoded_audio['ext'];
+                $filename = relay_new_media_filename('ptt_', $decoded_audio['ext']);
                 $filepath = $upload_dir . $filename;
 
                 if (file_put_contents($filepath, $decoded_audio['data'])) {
@@ -164,7 +157,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $prefix = in_array($checked['ext'], $audio_types, true) ? 'ptt_' : 'sig_';
-                $filename = uniqid($prefix) . '.' . $checked['ext'];
+                $filename = relay_new_media_filename($prefix, $checked['ext']);
                 $target_file = $upload_dir . $filename;
 
                 if (move_uploaded_file($checked['tmp'], $target_file)) {
@@ -184,12 +177,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // 🚀 [ INJECT CORE MEMORY ENGINE (WAL MODE) ]
-    require_once 'db_connect.php';
-
     try {
         // 4. WRITE TO LOCAL CORE MEMORY 
         if (!in_array($visibility, $tactical_signals)) {
+            if ($origin_id === '') {
+                $origin_id = relay_new_origin_id();
+            }
             // [ V7.3 ] Inject is_relay and origin_id into local database
             $stmt = $db->prepare("INSERT INTO transmissions (content, visibility, target_planet, is_remote, author_alias, expiry_date, media_url, is_relay, origin_id) VALUES (:content, :visibility, :target, 0, :author, :expiry, :media, 0, :origin_id)");
             $stmt->execute([
@@ -199,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':author' => $author_alias,
                 ':expiry' => $expiry_date,
                 ':media' => $final_media_url,
-                ':origin_id' => !empty($origin_id) ? $origin_id : null
+                ':origin_id' => $origin_id
             ]);
         }
 
@@ -228,14 +221,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             //
             // relay_can_resonate() in core/render.php is the same predicate, so
             // the button and the endpoint cannot disagree again.
-            $stmt_target = $db->prepare("SELECT is_remote FROM transmissions WHERE id = :pid");
+            $stmt_target = $db->prepare("SELECT is_remote, origin_id FROM transmissions WHERE id = :pid");
             $stmt_target->execute([':pid' => $post_id]);
-            $target_is_remote = $stmt_target->fetchColumn();
+            $target_row = $stmt_target->fetch(PDO::FETCH_ASSOC);
 
-            if ($target_is_remote === false) {
+            if (!$target_row) {
                 header('Content-Type: application/json');
                 echo json_encode(['status' => 'error', 'message' => '[ UNKNOWN SIGNAL ] That transmission is not in core memory.']);
                 exit;
+            }
+
+            $target_is_remote = $target_row['is_remote'];
+            if (!empty($target_row['origin_id'])) {
+                $origin_id = $target_row['origin_id'];
             }
 
             if ((int) $target_is_remote !== 1) {
@@ -280,7 +278,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($visibility === 'resonance') {
             $base_payload = [
                 "action" => "resonance",
+                "visibility" => "resonance",
                 "post_id" => $post_id,
+                "origin_id" => $origin_id,
                 "reactor" => $author_alias,
                 "type" => $content,
                 "from_planet" => $my_planet_url
@@ -331,7 +331,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 
                 $running = null;
-                do { curl_multi_exec($mh, $running); } while ($running);
+                relay_curl_multi_wait($mh, $running);
 
                 // [ V8.0.3 ] Only touch handles that were actually created.
                 // relay_node_curl() returns null when the outbound guard refuses
@@ -354,7 +354,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         continue;
                     }
 
-                    if ((int) curl_getinfo($curl_array[$i], CURLINFO_HTTP_CODE) === 0) {
+                    $code = (int) curl_getinfo($curl_array[$i], CURLINFO_HTTP_CODE);
+                    if ($code === 0 || $code === 429 || $code >= 500) {
                         $undelivered[] = $ally['planet_url'];
                     }
 
@@ -425,7 +426,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     // 0 means nothing came back at all: connection error or
                     // timeout. Any other value is the peer talking to us.
-                    $answered = ((int) curl_getinfo($ch, CURLINFO_HTTP_CODE)) !== 0;
+                    $direct_code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                    $answered = ($direct_code !== 0 && $direct_code !== 429 && $direct_code < 500);
                     curl_close($ch);
                 } else {
                     error_log('[RELAY] laser link not delivered, target unreachable or refused by the outbound guard: ' . $target_url);

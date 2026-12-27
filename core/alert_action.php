@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/security.php';
-require_once 'ssl_shield.php';
+require_once __DIR__ . '/ssl_shield.php';
 // ==========================================
 // 🔔 RELAY STATION: ALERT HANDLER (V7.2)
 // Clears radar notifications. For "Follow Back" actions, 
@@ -20,7 +20,7 @@ if (isset($_POST['id'])) {
     $id = (int) $_POST['id'];
     
     // 🚀 [ INJECT CORE MEMORY ENGINE (WAL MODE) ]
-    require_once 'db_connect.php';
+    require_once __DIR__ . '/db_connect.php';
     
     try {
         // Hapus notifikasi dari radar setelah dibaca / dieksekusi

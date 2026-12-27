@@ -35,14 +35,15 @@
 
     <h3>B. The Core Engines (P2P Routing)</h3>
     <ul>
-        <li><code>core/api_inbox.php</code>: <strong>The Main Receiver (Shield).</strong> All incoming signals from the Constellation land here via POST requests. It handles Rate Limiting, Anti-Spoofing, The Anti-Loop Shield, and the Chain-Purge logic.</li>
+        <li><code>api_inbox.php</code>: <strong>The Main Receiver (Shield).</strong> All incoming signals from the Constellation land here via POST requests. It handles Rate Limiting, Anti-Spoofing, The Anti-Loop Shield, and the Chain-Purge logic.</li>
         <li><code>core/transmitter.php</code>: <strong>The Main Launcher (Cannon).</strong> Handles local file uploads, saves the post to the local SQLite database, and fires the JSON payload to allied stations using <code>curl_multi_exec</code> for asynchronous broadcasting.</li>
+        <li><code>core/station.php</code>: Shared helpers for local URL, media bookkeeping, garbage collection, and follower fan-out.</li>
     </ul>
 
     <h3>C. Network Protocols (Handshakes & Radar)</h3>
     <ul>
         <li><code>core/add_planet.php</code>: Initiates a connection to a foreign node and fires the initial Handshake Token.</li>
-        <li><code>core/api_handshake.php</code>: Receives incoming connection requests and enforces the Symmetric Key Exchange to prevent 401 Spoofing.</li>
+        <li><code>api_handshake.php</code>: Receives incoming connection requests and enforces the Symmetric Key Exchange to prevent 401 Spoofing.</li>
         <li><code>core/radar_sweep.php</code>: Scans the Star Chart and automatically purges dead/offline nodes.</li>
     </ul>
 
@@ -71,13 +72,13 @@
     <ol>
         <li><strong>UI (<code>console.php</code>):</strong> Add the button/form for the user to trigger the signal via AJAX.</li>
         <li><strong>Sender (<code>core/transmitter.php</code>):</strong> Intercept the new signal type. Save it locally, assemble the JSON capsule, and route it to the target nodes.</li>
-        <li><strong>Receiver (<code>core/api_inbox.php</code>):</strong> Catch the incoming payload. Validate it, sanitize it, and <code>INSERT</code> it into the local database.</li>
+        <li><strong>Receiver (<code>api_inbox.php</code>):</strong> Catch the incoming payload. Validate it, sanitize it, and <code>INSERT</code> it into the local database.</li>
     </ol>
 
     <h3>Scenario 2: Modifying Database Tables</h3>
     <ol>
         <li><strong>Never edit <code>schema.sql</code> for existing users:</strong> It is only read during a fresh installation.</li>
-        <li><strong>Use the Migration Script (<code>core/upgrade_db.php</code>):</strong> Write a safe <code>try-catch</code> block executing an <code>ALTER TABLE</code> command. The OTA updater will run this for all users.</li>
+        <li><strong>Use the Migration Script (<code>installer/upgrade_db.php</code>):</strong> Write a safe <code>try-catch</code> block executing an <code>ALTER TABLE</code> command. Run it manually after replacing application files.</li>
     </ol>
 
     <h3>Scenario 3: Modifying Outbound API Requests</h3>

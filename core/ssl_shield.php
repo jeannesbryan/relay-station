@@ -15,6 +15,7 @@
 // relay_is_https() only honours those headers when the connection genuinely
 // arrives from a Cloudflare edge address, and otherwise falls back to
 // HTTPS / SERVER_PORT, which the client cannot influence.
+relay_send_security_headers();
 $is_secure = relay_is_https();
 
 // 2. Eksekusi Pertahanan jika jalur tidak aman (HTTP biasa)

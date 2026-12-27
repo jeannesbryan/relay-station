@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/security.php';
-require_once 'ssl_shield.php';
+require_once __DIR__ . '/ssl_shield.php';
 // ==========================================================================
 // RELAY STATION: UPDATE CHECK (V8.0)
 // ==========================================================================

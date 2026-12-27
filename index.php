@@ -1,5 +1,6 @@
 <?php
 require_once 'core/security.php';
+require_once 'core/station.php';
 require_once 'core/ssl_shield.php';
 require_once 'core/render.php';
 // ==========================================
@@ -24,6 +25,7 @@ if (file_exists('version.json')) {
 
 // 🚀 [ INJECT CORE MEMORY ENGINE (WAL MODE) ]
 require_once 'core/db_connect.php';
+relay_gc_run($db);
 
 try {
     // 🎛️ [ FETCH SYSTEM CONFIGURATIONS ]

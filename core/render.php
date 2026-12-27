@@ -27,6 +27,8 @@
 // web-accessible endpoint - it is require'd by pages that have already
 // authenticated the operator.
 
+require_once __DIR__ . '/station.php';
+
 // ---------------------------------------------------------------------------
 // SOURCE LABELS
 // ---------------------------------------------------------------------------
@@ -81,7 +83,7 @@ function relay_source_label(array $msg)
  */
 function relay_author_display(array $msg, $fallback = 'UNKNOWN')
 {
-    return htmlspecialchars($msg['author_alias'] ?? $fallback);
+    return htmlspecialchars($msg['author_alias'] ?? $fallback, ENT_QUOTES, 'UTF-8');
 }
 
 /**
@@ -263,11 +265,22 @@ function relay_media_matrix($media_url, $alt = 'Secure Media')
         return '';
     }
 
+    $safe_items = [];
+    foreach ($items as $candidate) {
+        if (is_string($candidate) && relay_media_url_is_safe($candidate)) {
+            $safe_items[] = $candidate;
+        }
+    }
+    $items = $safe_items;
+    if (count($items) === 0) {
+        return '';
+    }
+
     $html = '<div class="media-matrix media-matrix-' . count($items) . '">';
 
     foreach ($items as $url) {
-        $safe = htmlspecialchars((string) $url);
-        $ext  = strtolower(pathinfo((string) $url, PATHINFO_EXTENSION));
+        $safe = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+        $ext  = strtolower(pathinfo($url, PATHINFO_EXTENSION));
 
         if (in_array($ext, ['webm', 'ogg', 'mp3', 'wav', 'm4a'], true)) {
             $html .= '<div class="matrix-item audio-cell p-2">'

@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/security.php';
-require_once 'ssl_shield.php';
+require_once __DIR__ . '/station.php';
+require_once __DIR__ . '/ssl_shield.php';
 // ==========================================
 // 🚀 RELAY STATION: STAR CHART UPDATER (V7.2)
 // Equipped with The Symmetric Key Exchange Protocol
@@ -16,7 +17,10 @@ relay_require_post_and_csrf(false);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // [ V7.1 ] Advanced Sanitization
     $planet_url = filter_var(trim($_POST['planet_url'] ?? ''), FILTER_SANITIZE_URL);
-    $handshake_token = trim($_POST['handshake_token'] ?? ''); 
+    $handshake_token = trim($_POST['handshake_token'] ?? '');
+    if ($handshake_token === '') {
+        $handshake_token = bin2hex(random_bytes(16));
+    }
     
     if (empty($planet_url)) {
         header("Location: ../console.php?error=empty_url");
@@ -31,20 +35,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: ../console.php?error=invalid_node");
         exit;
     }
-    if (rtrim($planet_url, '/') === rtrim($my_planet_url, '/')) {
-        header("Location: ../console.php?error=self_node");
-        exit;
-    }
 
     $planet_url = rtrim($planet_url, '/');
     if (strpos($planet_url, 'http') !== 0) { $planet_url = 'https://' . $planet_url; }
 
-    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || $_SERVER['SERVER_PORT'] == 443) ? "https://" : "http://";
-    $host = $_SERVER['HTTP_HOST'];
-    $base_path = dirname(dirname($_SERVER['SCRIPT_NAME'])); 
-    if ($base_path === '\\' || $base_path === '/') { $base_path = ''; }
-    
-    $my_planet_url = rtrim($protocol . $host . $base_path, '/');
+    require_once __DIR__ . '/db_connect.php';
+    $my_planet_url = relay_local_planet_url($db);
 
     if (strtolower($planet_url) === strtolower($my_planet_url)) {
         header("Location: ../console.php?error=self_node");
@@ -93,9 +89,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (strpos($node_version, '2.') === 0) { $alias = $alias_base . ' [v2]'; } 
     else { $alias = $alias_base; }
 
-    // 🚀 [ INJECT CORE MEMORY ENGINE (WAL MODE) ]
-    require_once 'db_connect.php';
-    
     try {
         // ==========================================
         // 🔑 [ V7.2 ] THE SYMMETRIC KEY EXCHANGE FIX
@@ -130,7 +123,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $ch_hs = relay_node_curl($handshake_url);
         if (!$ch_hs) {
-            header("Location: ../console.php?error=invalid_node");
+            error_log('[RELAY] add_planet stored the follow but the handshake target was refused');
+            header("Location: ../console.php?status=handshake_partial");
             exit;
         }
         curl_setopt($ch_hs, CURLOPT_RETURNTRANSFER, true);
@@ -144,9 +138,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         curl_setopt($ch_hs, CURLOPT_TIMEOUT, 5);
         curl_setopt($ch_hs, CURLOPT_SSL_VERIFYPEER, true);
         curl_setopt($ch_hs, CURLOPT_SSL_VERIFYHOST, 2);
-        curl_exec($ch_hs);
+        $hs_body = curl_exec($ch_hs);
+        $hs_code = (int) curl_getinfo($ch_hs, CURLINFO_HTTP_CODE);
         curl_close($ch_hs);
-        // ==========================================
+
+        $handshake_ok = ($hs_code >= 200 && $hs_code < 300);
+
+        // Bunker Mode holds inbound follows as alerts. Approving one must also
+        // record the follower locally, because the handshake did not write it.
+        $stmt_alert = $db->prepare("SELECT payload FROM alerts WHERE type = 'new_follower' AND from_planet = :url ORDER BY id DESC LIMIT 1");
+        $stmt_alert->execute([':url' => $planet_url]);
+        $held_token = $stmt_alert->fetchColumn();
+        $follower_token = (is_string($held_token) && $held_token !== '') ? $held_token : $handshake_token;
+        $stmt_f = $db->prepare("SELECT id FROM followers WHERE planet_url = :url");
+        $stmt_f->execute([':url' => $planet_url]);
+        if ($stmt_f->fetchColumn()) {
+            $db->prepare("UPDATE followers SET handshake_token = :token WHERE planet_url = :url")
+               ->execute([':token' => $follower_token, ':url' => $planet_url]);
+        } elseif (is_string($held_token) && $held_token !== '') {
+            $db->prepare("INSERT INTO followers (planet_url, handshake_token) VALUES (:url, :token)")
+               ->execute([':url' => $planet_url, ':token' => $follower_token]);
+        }
+
+        if (!$handshake_ok) {
+            error_log('[RELAY] add_planet stored the follow but the handshake was not accepted: HTTP ' . $hs_code);
+            header("Location: ../console.php?status=handshake_partial");
+            exit;
+        }
 
         header("Location: ../console.php?status=node_locked");
         exit;

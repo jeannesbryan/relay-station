@@ -1,6 +1,8 @@
 <?php
 require_once 'core/security.php';
+require_once 'core/station.php';
 require_once 'core/ssl_shield.php';
+require_once 'core/render.php';
 // ==========================================
 // 🔒 [ SECURITY OVERRIDE: ENCRYPTED SESSION ]
 // ==========================================
@@ -19,13 +21,20 @@ require_once 'core/db_connect.php';
 
 // 🗑️ [ AJAX ENDPOINT: PURGE DM ROOM ]
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'purge_room') {
+    relay_require_post_and_csrf(false);
     $domain = trim($_POST['target_domain'] ?? '');
-    if (!empty($domain)) {
+    if ($domain !== '' && preg_match('/^[A-Za-z0-9.\-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~\-\/]*)?$/', $domain)) {
         try {
-            $like_domain = '%' . $domain . '%';
-            $stmt = $db->prepare("DELETE FROM transmissions WHERE visibility = 'direct' AND (target_planet LIKE :d1 OR author_alias LIKE :d2)");
-            $stmt->execute([':d1' => $like_domain, ':d2' => $like_domain]);
-        } catch (PDOException $e) {}
+            $host = $domain;
+            $stmt = $db->prepare("DELETE FROM transmissions WHERE visibility = 'direct' AND (target_planet = :u1 OR target_planet = :u2 OR author_alias LIKE :suffix)");
+            $stmt->execute([
+                ':u1' => 'https://' . $host,
+                ':u2' => 'https://' . $host . '/',
+                ':suffix' => '%@' . preg_replace('/\/.*$/', '', $host),
+            ]);
+        } catch (PDOException $e) {
+            error_log('[RELAY] purge_room failed: ' . $e->getMessage());
+        }
     }
     exit;
 }
@@ -238,7 +247,7 @@ try {
                             <?php foreach ($thread as $msg): 
                                 $is_me = ($msg['is_remote'] == 0);
                                 $status = $msg['status'] ?? 'sent';
-                                $alias_display = $is_me ? 'LOCAL_COMMAND' : htmlspecialchars($msg['author_alias']);
+                                $alias_display = $is_me ? 'LOCAL_COMMAND' : htmlspecialchars((string) $msg['author_alias'], ENT_QUOTES, 'UTF-8');
                             ?>
                                 <div class="mb-3 d-flex flex-column <?php echo $is_me ? 'align-items-end' : 'align-items-start'; ?>">
                                     <div class="fs-small text-muted mb-1 d-flex align-items-center gap-2">
@@ -254,7 +263,7 @@ try {
                                                 <?php endif; ?>
                                             <?php endif; ?>
                                         </span>
-                                        <button type="button" onclick="quoteMessage(this, '<?php echo $alias_display; ?>')" class="t-btn t-btn-sm" style="padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-green-dim); color: var(--t-green-dim);">[ 💬 QUOTE ]</button>
+                                        <button type="button" data-quote-author="<?php echo $alias_display; ?>" onclick="quoteMessage(this)" class="t-btn t-btn-sm" style="padding: 1px 5px; font-size: 9px; line-height: 1; border-color: var(--t-green-dim); color: var(--t-green-dim);">[ 💬 QUOTE ]</button>
                                     </div>
                                     <div class="p-2 px-3" style="
                                         max-width: 80%; width: 100%;
@@ -266,43 +275,7 @@ try {
                                             <?php echo nl2br(htmlspecialchars($msg['content'])); ?>
                                         </p>
                                         
-                                        <?php if(!empty($msg['media_url'])): 
-                                            $media_items = [];
-                                            if (strpos($msg['media_url'], '[') === 0) {
-                                                $media_items = json_decode($msg['media_url'], true) ?? [];
-                                            } else {
-                                                $media_items = [$msg['media_url']];
-                                            }
-                                            
-                                            $m_count = count($media_items);
-                                            if ($m_count > 0):
-                                        ?>
-                                            <div class="media-matrix media-matrix-<?php echo min($m_count, 4); ?>">
-                                                <?php foreach(array_slice($media_items, 0, 4) as $url): 
-                                                    $ext = strtolower(pathinfo($url, PATHINFO_EXTENSION));
-                                                    $is_audio = in_array($ext, ['webm', 'ogg', 'mp3', 'wav', 'm4a']);
-                                                    $is_video = in_array($ext, ['mp4']);
-                                                ?>
-                                                    <?php if($is_audio): ?>
-                                                        <div class="matrix-item audio-cell p-2">
-                                                            <button type="button" class="t-btn <?php echo $is_me ? 'warning' : 'danger'; ?> w-100 audio-play-btn" data-src="<?php echo htmlspecialchars($url); ?>" style="font-size: 11px;">
-                                                                [ ▶️ PLAY AUDIO_LOG ]
-                                                            </button>
-                                                        </div>
-                                                    <?php elseif($is_video): ?>
-                                                        <div class="matrix-item">
-                                                            <video class="matrix-video" controls preload="metadata">
-                                                                <source src="<?php echo htmlspecialchars($url); ?>" type="video/mp4">
-                                                            </video>
-                                                        </div>
-                                                    <?php else: ?>
-                                                        <div class="matrix-item">
-                                                            <img src="<?php echo htmlspecialchars($url); ?>" class="matrix-img" alt="Secure Media">
-                                                        </div>
-                                                    <?php endif; ?>
-                                                <?php endforeach; ?>
-                                            </div>
-                                        <?php endif; endif; ?>
+                                        <?php echo relay_media_matrix($msg['media_url'] ?? null, 'Secure Media'); ?>
                                     </div>
                                 </div>
                             <?php endforeach; ?>
@@ -350,16 +323,34 @@ try {
         // ==========================================
         // 🔐 [ V5.6 THE ENCRYPTED KEY VAULT (ENGINE & DECRYPTOR) ]
         // ==========================================
-        async function encryptVault(privPem, passcode) {
+        const VAULT_KDF_ITERS = 600000;
+        const VAULT_KDF_ITERS_LEGACY = 100000;
+        async function deriveVaultKey(passcode, salt, iterations, usage) {
             const enc = new TextEncoder();
             const keyMaterial = await window.crypto.subtle.importKey(
                 "raw", enc.encode(passcode), {name: "PBKDF2"}, false, ["deriveKey"]
             );
-            const salt = window.crypto.getRandomValues(new Uint8Array(16));
-            const key = await window.crypto.subtle.deriveKey(
-                {name: "PBKDF2", salt: salt, iterations: 100000, hash: "SHA-256"},
-                keyMaterial, {name: "AES-GCM", length: 256}, false, ["encrypt"]
+            return window.crypto.subtle.deriveKey(
+                {name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-256"},
+                keyMaterial, {name: "AES-GCM", length: 256}, false, [usage]
             );
+        }
+        async function decryptVaultPayload(vaultData, passcode) {
+            const parts = vaultData.split(':');
+            const salt = Uint8Array.from(atob(parts[0]), c => c.charCodeAt(0));
+            const iv = Uint8Array.from(atob(parts[1]), c => c.charCodeAt(0));
+            const cipher = Uint8Array.from(atob(parts[2]), c => c.charCodeAt(0));
+            try {
+                const key = await deriveVaultKey(passcode, salt, VAULT_KDF_ITERS, "decrypt");
+                return new TextDecoder().decode(await window.crypto.subtle.decrypt({name: "AES-GCM", iv: iv}, key, cipher));
+            } catch (e) {
+                const key = await deriveVaultKey(passcode, salt, VAULT_KDF_ITERS_LEGACY, "decrypt");
+                return new TextDecoder().decode(await window.crypto.subtle.decrypt({name: "AES-GCM", iv: iv}, key, cipher));
+            }
+        }
+        async function encryptVault(privPem, passcode) {
+            const salt = window.crypto.getRandomValues(new Uint8Array(16));
+            const key = await deriveVaultKey(passcode, salt, VAULT_KDF_ITERS, "encrypt");
             const iv = window.crypto.getRandomValues(new Uint8Array(12));
             const cipher = await window.crypto.subtle.encrypt({name: "AES-GCM", iv: iv}, key, new TextEncoder().encode(privPem));
             
@@ -381,23 +372,7 @@ try {
             document.getElementById('vault-passcode').placeholder = "DECRYPTING VAULT...";
 
             try {
-                const parts = vaultData.split(':');
-                const salt = Uint8Array.from(atob(parts[0]), c => c.charCodeAt(0));
-                const iv = Uint8Array.from(atob(parts[1]), c => c.charCodeAt(0));
-                const cipher = Uint8Array.from(atob(parts[2]), c => c.charCodeAt(0));
-
-                const enc = new TextEncoder();
-                const keyMaterial = await window.crypto.subtle.importKey(
-                    "raw", enc.encode(passcode), {name: "PBKDF2"}, false, ["deriveKey"]
-                );
-                
-                const key = await window.crypto.subtle.deriveKey(
-                    {name: "PBKDF2", salt: salt, iterations: 100000, hash: "SHA-256"},
-                    keyMaterial, {name: "AES-GCM", length: 256}, false, ["decrypt"]
-                );
-
-                const decrypted = await window.crypto.subtle.decrypt({name: "AES-GCM", iv: iv}, key, cipher);
-                const privPem = new TextDecoder().decode(decrypted);
+                const privPem = await decryptVaultPayload(vaultData, passcode);
 
                 localStorage.setItem('relay_privkey', privPem);
                 localStorage.setItem('relay_pubkey', pubKey);
@@ -470,9 +445,9 @@ try {
                 formData.append('public_key', pubPem);
                 await fetch('console.php', { method: 'POST', body: formData });
 
-                Terminal.splash.hide();
+                Terminal.splash.close(0);
             } catch (err) {
-                Terminal.splash.hide();
+                Terminal.splash.close(0);
                 Terminal.toast('[!] KEY GENERATION FAILED', 'danger');
             }
         }
@@ -553,7 +528,12 @@ try {
                                 { name: "RSA-OAEP" }, privateKey, cBytes.buffer
                             );
                             
-                            msg.innerHTML = dec.decode(decrypted).replace(/\n/g, '<br>');
+                            const plain = dec.decode(decrypted);
+                            msg.textContent = '';
+                            plain.split('\n').forEach((line, idx) => {
+                                if (idx > 0) msg.appendChild(document.createElement('br'));
+                                msg.appendChild(document.createTextNode(line));
+                            });
                             msg.style.color = "var(--t-green-dim)";
                         } catch(e) {}
                     }
@@ -566,7 +546,8 @@ try {
         // ==========================================
         // 💬 [ V5.6 TACTICAL QUOTE ENGINE ]
         // ==========================================
-        function quoteMessage(btn, author) {
+        function quoteMessage(btn) {
+            const author = btn.getAttribute('data-quote-author') || '';
             const container = btn.closest('.d-flex.flex-column');
             const msgElement = container.querySelector('.e2e-msg');
             const hasMedia = container.querySelector('.media-matrix') || container.querySelector('.audio-play-btn') || container.querySelector('.matrix-img') ? true : false;
@@ -978,7 +959,8 @@ try {
                     const formData = new FormData();
                     formData.append('visibility', 'ack_receipt');
                     formData.append('target_planet', 'https://' + domain);
-                    formData.append('content', 'ACK'); 
+                    formData.append('content', 'ACK');
+                    formData.append('origin_id', ''); 
                     
                     fetch('core/transmitter.php', { method: 'POST', body: formData }).catch(e => console.log('> ACK Dispatch Failed'));
                 }

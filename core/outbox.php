@@ -311,5 +311,6 @@ function relay_outbox_deliver($target_url, array $payload)
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
+    // 429 and 5xx are retryable: the peer answered, but the delivery did not land.
     return $code >= 200 && $code < 300;
 }

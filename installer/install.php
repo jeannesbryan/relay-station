@@ -126,6 +126,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['passcode'])) {
                 
                 $media_dir = 'media';
                 if (!is_dir($media_dir)) mkdir($media_dir, 0755, true);
+                file_put_contents($media_dir . '/.htaccess',
+                    "Options -Indexes\n"
+                  . "<IfModule mod_authz_core.c>\n    <FilesMatch \"\\.(php|phtml|phar|php\\d)$\">\n        Require all denied\n    </FilesMatch>\n</IfModule>\n"
+                  . "<IfModule !mod_authz_core.c>\n    <FilesMatch \"\\.(php|phtml|phar|php\\d)$\">\n        Order allow,deny\n        Deny from all\n    </FilesMatch>\n</IfModule>\n");
 
                 // 3. CORE MEMORY (DATABASE) CONSTRUCTION
                 try {

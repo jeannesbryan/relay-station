@@ -1,6 +1,6 @@
 <?php
 // ==========================================================================
-// 🛡️ RELAY STATION 8.1.1 — SECURITY BOOTSTRAP
+// 🛡️ RELAY STATION 8.2.0 — SECURITY BOOTSTRAP
 // ==========================================================================
 // Single place where session policy, CSRF, client-IP resolution, outbound-URL
 // validation and TLS-enforced HTTP are defined. Every endpoint includes this
@@ -664,6 +664,9 @@ function relay_send_security_headers()
     header('Referrer-Policy: no-referrer');
     header('X-Frame-Options: DENY');
     header('Cross-Origin-Resource-Policy: same-origin');
+    // Inline script/style remain because the console pages still carry them.
+    // The policy still blocks framing, unexpected plugins, and mixed content.
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     // Deliberately no HSTS here: it is a long-lived commitment and belongs in
     // the web-server config next to the HTTPS redirect, not in application code.
 }

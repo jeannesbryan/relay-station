@@ -11,7 +11,7 @@ Built purely with **PHP** and **SQLite**, it is designed to run on absolutely an
 ## ⚙️ System Requirements
 
 Relay Station is designed to be extremely lightweight and can be hosted on a $1/month shared hosting plan or a Raspberry Pi.
-* **PHP:** Version 7.4, 8.0, 8.1, or 8.2+
+* **PHP:** Version 8.1, 8.2, or 8.3
 * **Database:** SQLite3 (No MySQL/MariaDB setup required)
 * **Required PHP Extensions:** `cURL` (for transmission), `pdo_sqlite` (for core memory), `ZipArchive` (for installation & backups), `mbstring`, and `gd` or `fileinfo` (for media processing).
 * **Security:** An active SSL/HTTPS certificate is strictly required for the domain/subdomain.
@@ -122,11 +122,21 @@ For Telegram notifications setup, please refer to [TELEGRAM.md](TELEGRAM.md).
 * **Database Not Served Over HTTP:** `.htaccess` rules deny the SQLite database, its WAL sidecars, dotfiles and the installer's scripts, and directory listings are disabled.
 * **Audited Uploads:** Media is size-capped and typed from its own magic bytes, so the extension on disk never comes from the filename the client supplied.
 * **Lighthouse Directory:** Appearing in the public directory is opt-in. Opting out needs no secret - the node simply stops reporting in and is dropped by the directory's sweeper. Removal of *other* nodes is a hub-operator action, so the admin token lives on the Lighthouse, never on a node.
-* **Rate Limiting & Anti-Spoofing:** `api_inbox.php` accepts a maximum of 5 signals per minute per client, and `api_handshake.php` 10 per 5 minutes. Client identity is taken from the TCP peer address; forwarded headers are only honoured when the request genuinely arrives from a published Cloudflare range, so rotating a header cannot defeat either limit.
+* **Rate Limiting & Anti-Spoofing:** `api_inbox.php` accepts a maximum of 30 signals per minute per client, and `api_handshake.php` 10 per 5 minutes. Client identity is taken from the TCP peer address; forwarded headers are only honoured when the request genuinely arrives from a published Cloudflare range, so rotating a header cannot defeat either limit.
 * **Symmetrical Firewall:** Incoming signals are only accepted if the sender's planet URL is explicitly listed in your Star Chart (Following list). Unknown intruders are automatically dropped.
 * **Anti-Brute Force Lockout:** The system automatically freezes the login radar for 15 minutes after 5 consecutive failed passcode attempts to protect against dictionary and bot attacks.
 * **Strict SSL Enforcement:** All endpoints, including UI and API P2P receivers, strictly require encrypted HTTPS connections. Unsecured HTTP requests are automatically redirected or rejected to prevent packet sniffing.
 * **Encrypted Sessions:** Console access requires a Master Passcode hashed securely within the SQLite core memory.
+* **Handshake Confirmation:** A peer may not rotate a mutual token unless the claimed node confirms it currently holds that token.
+* **Bunker Mode Holds Follows:** In private mode, inbound handshakes become alerts and are not written to `followers` until the commander follows back.
+
+If you serve the station with nginx, `.htaccess` is ignored. Deny the database and installer explicitly:
+
+```
+location ~* ^/(data|installer)/ { deny all; return 404; }
+location ~* \.(sqlite|sqlite-wal|sqlite-shm|db)$ { deny all; return 404; }
+location ~* ^/media/.*\.(php|phtml|phar)$ { deny all; return 404; }
+```
 
 ---
 
