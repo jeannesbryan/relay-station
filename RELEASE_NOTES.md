@@ -4,7 +4,7 @@ Single source of truth for the release history. Newest first.
 
 | Version | Codename | Type |
 |---|---|---|
-| [8.2.0](#820--courier) | Courier | Protocol and remaining federation holes |
+| [8.2.0](#820--bastion) | Bastion | Protocol and remaining federation holes |
 | [8.1.1](#811--courier) | Courier | Test blindspot |
 | [8.1.0](#810--courier) | Courier | Store-and-forward, and one source of truth |
 | [8.0.4](#804--aegis) | Aegis | The fleet reports itself |
@@ -15,7 +15,7 @@ Single source of truth for the release history. Newest first.
 
 ---
 
-## 8.2.0 — COURIER
+## 8.2.0 — BASTION
 
 ```
 > APPLYING_PATCH_8.2.0...
