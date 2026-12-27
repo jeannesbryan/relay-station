@@ -4,7 +4,6 @@ Single source of truth for the release history. Newest first.
 
 | Version | Codename | Type |
 |---|---|---|
-| [8.2.1](#821--bastion) | Bastion | Lighthouse attestation |
 | [8.2.0](#820--bastion) | Bastion | Protocol and remaining federation holes |
 | [8.1.1](#811--courier) | Courier | Test blindspot |
 | [8.1.0](#810--courier) | Courier | Store-and-forward, and one source of truth |
@@ -13,25 +12,6 @@ Single source of truth for the release history. Newest first.
 | [8.0.2](#802--aegis) | Aegis | UI correctness |
 | [8.0.1](#801--aegis) | Aegis | Hotfix |
 | [8.0.0](#800--aegis) | Aegis | Security & architecture overhaul |
-
----
-
-## 8.2.1 — BASTION
-
-```
-> APPLYING_PATCH_8.2.1...
-> SCOPE: LIGHTHOUSE ATTESTATION AND IMMEDIATE DELIST
-> DB_MIGRATION: NONE
-> STATUS: STABLE - replaces 8.2.0
-```
-
-The public directory no longer trusts a caller-supplied station name. After a
-ping, the hub fetches `api_ping.php` and `api_lighthouse_attest.php` on the
-named URL and stores the identity the station itself reports. Bunker Mode and
-lighthouse opt-out answer `listed: false`, and the console POSTs `delist` so
-the hub can drop the row without waiting seven days.
-
-`sw.js` cache name moves to `relay-bunker-v8.2.1`.
 
 ---
 

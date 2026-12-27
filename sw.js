@@ -3,7 +3,7 @@
 
 // Bumped for v8.1.1. The version string is what forces an upgrade: a client
 // holding the old cache keeps serving the old CSS/JS until this changes.
-const CACHE_NAME = 'relay-bunker-v8.2.1';
+const CACHE_NAME = 'relay-bunker-v8.2.0';
 
 // Served from this origin. These were previously pulled from a CDN, which
 // meant the stylesheet could not be loaded offline and a CDN outage would

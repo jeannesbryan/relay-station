@@ -466,35 +466,61 @@ try {
             sendTelegramAlert("> ORACLE SYSTEM ONLINE. Radar is active.");
         }
 
-        // The hub no longer trusts the name and bio in this POST. It callbacks
-        // to api_ping.php and api_lighthouse_attest.php on this station and
-        // stores what the station itself reports. Bunker mode and opt-out send
-        // delist; the hub removes the row only after the station confirms it
-        // should not be listed.
-        $want_listed = ($lighthouse === '1' && $bunker !== '1');
-        $ping_data = json_encode([
-            'action' => $want_listed ? 'ping' : 'delist',
-            'planet_url' => $current_local_url,
-            'station_name' => $name,
-            'station_bio' => $bio,
-            'version' => $station_version
-        ]);
-
+        $ping_data = '';
+        if ($lighthouse === '1') {
+            // [ V8.0.4 ] Report the software version alongside the station
+            // details. The lighthouse is the only place that sees the whole
+            // fleet, so this is the one point where "what is actually deployed
+            // out there" can be observed - with no station contacting a third
+            // party. It is plain data about the software, carries nothing about
+            // the operator, and means the landing page never has to be
+            // hand-edited to show a version again.
+            $ping_data = json_encode([
+                'action' => 'ping',
+                'planet_url' => $current_local_url,
+                'station_name' => $name,
+                'station_bio' => $bio,
+                'version' => $station_version
+            ]);
+        } else {
+            // [ V8.0 ] Opt-out: stop reporting in. Send nothing.
+            //
+            // Two reasons this is the right shape:
+            //
+            // 1. Delisting is an administrative action on the hub and requires
+            //    a token that belongs to the hub operator - deliberately not to
+            //    node operators. A node holding that token could remove ANY
+            //    other node from the public directory, which is the same
+            //    vulnerability the hub's endpoint had before it was
+            //    authenticated. So a node does not delist itself.
+            //
+            // 2. Do NOT emit a ping here. A ping refreshes last_seen on the
+            //    hub, which would keep this node listed - the exact opposite of
+            //    opting out. Silence is what removes a node: the hub's existing
+            //    7-day sweeper drops anything that stops reporting.
+            //
+            // Privacy is preserved by simply going quiet, and no secret is
+            // needed to do it.
+            $ping_data = '';
+        }
+        
         // relay_node_curl() returns null when the URL does not pass the
         // outbound gate. It must be checked before use: curl_setopt(null, ...)
         // is a TypeError (fatal) on PHP 8, so an unreachable or invalid hub URL
         // would have taken the whole request down instead of being skipped.
-        $ch = relay_node_curl('https://emptyhub.my.id/api_register.php');
-        if ($ch) {
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, $ping_data);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 12);
-            @curl_exec($ch);
-            @curl_close($ch);
-        } else {
-            error_log('[RELAY] lighthouse ping skipped: hub URL failed validation');
+        if ($ping_data !== '') {
+            $ch = relay_node_curl('https://emptyhub.my.id/api_register.php');
+            if ($ch) {
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_POST, true);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, $ping_data);
+                curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 3);
+                @curl_exec($ch);
+                @curl_close($ch);
+            } else {
+                error_log('[RELAY] lighthouse ping skipped: hub URL failed validation');
+            }
         }
 
         exit;
@@ -1382,15 +1408,22 @@ try {
             }
 
             const lighthouseOpt = "<?php echo $lighthouse_opt; ?>";
-            const bunkerOpt = "<?php echo $bunker_mode; ?>";
-            if (lighthouseOpt === '1' && bunkerOpt !== '1') {
+            if (lighthouseOpt === '1') {
                 const planetUrlStr = window.location.origin + window.location.pathname.replace('/console.php', '');
-                // The hub callbacks to this station and stores the attested
-                // identity. This ping only names the URL to refresh.
+                const stationNameStr = "<?php echo addslashes($station_name); ?>";
+                const stationBioStr = "<?php echo addslashes($station_bio); ?>";
+                // [ V8.0.4 ] Also report the version from here. This runs on every
+                // console page load, where the server-side registration only runs
+                // when settings are saved - so this is the path that keeps the
+                // lighthouse current after an upgrade, without the operator having
+                // to touch their settings. The hub's write coalesces, so a
+                // registration from an older build cannot erase a version a newer
+                // one recorded.
+                const stationVerStr = "<?php echo addslashes($station_version); ?>";
                 fetch('https://emptyhub.my.id/api_register.php', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'ping', planet_url: planetUrlStr })
-                }).catch(e => {});
+                    body: JSON.stringify({ action: 'ping', planet_url: planetUrlStr, station_name: stationNameStr, station_bio: stationBioStr, version: stationVerStr })
+                }).catch(e => {}); 
             }
         });
 
